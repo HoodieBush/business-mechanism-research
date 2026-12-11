@@ -60,6 +60,7 @@ class AgentRepairs(unittest.TestCase):
         self.ws.call('request_review', {'job_ref': job['ref'], 'reason': 'Explicit fixture verification'}, 'delegate')
         inputs = self.backend.prepare_job(job)
         settings = {'research_profile': 'paired_critic_v1', 'model_config': self.model,
+                    'project_archives': deepcopy(self.ws.settings.get('project_archives', [])),
                     'limits': self.ws.settings['limits'], 'release_sources': source_identity()}
         peer = Reviewer(self.project/'reviews'/job['ref']/'critic', inputs, settings)
         return peer, job, target
@@ -239,7 +240,11 @@ class AgentRepairs(unittest.TestCase):
             drafts = ReviewDrafts(peer); draft = drafts.current()
             self.assertEqual(json.loads(draft['raw_arguments']), args)
             self.assertIn('/comment', [e['path'] for e in draft['validation_errors']])
-            self.assertIn('repair_packet', runtime.prepare_payload(runtime.payload())['messages'][-1]['content'])
+            prepared = runtime.prepare_payload(runtime.payload())
+            # Visibility/current draft binding matters; wire message position does not.
+            context = json.loads(prepared['messages'][1]['content'])
+            self.assertEqual(context['repair_packet']['draft_ref'], draft['draft_ref'])
+            self.assertEqual(sum('"repair_packet"' in m.get('content', '') for m in prepared['messages']), 1)
             changes = [{'op': 'remove', 'path': '/comment', 'value': None}]
             fixed = drafts.patch(draft['draft_ref'], draft['draft_hash'], changes, key='repair')
             replay = drafts.patch(draft['draft_ref'], draft['draft_hash'], changes, key='repair')

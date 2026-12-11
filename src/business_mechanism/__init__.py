@@ -4,7 +4,7 @@ import sys
 import hashlib
 import json
 
-__version__ = '0.0.0'
+__version__ = '0.2.0rc1'
 
 
 def _bootstrap():
@@ -46,6 +46,11 @@ def project_status(*args, **kwargs):
 def allocate_review_requests(*args, **kwargs):
     from .allocations import allocate_review_requests as allocate
     return allocate(*args, **kwargs)
+
+
+def authorize_capacity(*args, **kwargs):
+    from .capacity import authorize_capacity as authorize
+    return authorize(*args, **kwargs)
 
 
 def migrate_project_copy(*args, **kwargs):

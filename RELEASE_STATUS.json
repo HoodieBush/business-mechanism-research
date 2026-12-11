@@ -1,24 +1,24 @@
 {
-  "version": "0.0.0",
-  "status": "initial_release",
+  "version": "0.2.0rc1",
+  "status": "candidate",
   "supported_platform": "macOS arm64 / Linux with bubblewrap / Python3.12",
   "interfaces": [
     "local CLI",
-    "synchronous Python API"
+    "synchronous Python API",
+    "operator-owned research and operating evidence workbench"
   ],
   "actual_langgraph": true,
   "roles": [
     "researcher",
     "independent critic"
   ],
-  "deployment_validation": "local_linux_acceptance_passed; inherited_macOS_baseline_receipts_are_separate",
+  "deployment_validation": "installed_linux_candidate_and_published_v0_copy_passed",
   "scientific_efficacy_verified": false,
   "real_report_completion_verified": false,
   "day_long_operation_verified": false,
   "credential_or_private_business_data_included": false,
   "provenance": "docs/SOURCE_PROVENANCE.md",
-  "verification": "verification/v0.json",
-  "engineering_checks": 17,
+  "verification": "verification/v0.2.0rc1.json",
   "external_provider_calls_in_engineering_tests": 0,
   "prompt_text_changed_by_export": false,
   "linux_execution_supported": true,
@@ -28,24 +28,21 @@
     "Linux": "bubblewrap user/mount/pid/network namespaces"
   },
   "verified_platforms": [
-    "Linux / bubblewrap / Python3.12 (current local revision)"
+    "Linux / bubblewrap / Python 3.12"
   ],
-  "engineering_checks_per_platform": 17,
+  "current_revision_platform": "Linux locally verified; macOS matching candidate CI pending",
+  "known_limits": [
+    "Net operating gain and human uptake not established.",
+    "Operator-owned workbench has no automated execution authority.",
+    "This candidate does not validate 24-hour continuous availability."
+  ],
+  "direct_peer_discussion": "opt-in; comparative benefit unverified",
+  "release_name": "v0.2.0rc1",
+  "release_tag": "v0.2.0rc1",
+  "engineering_checks": 17,
+  "regression_tests": 126,
   "isolation_checks": {
-    "macOS": 10,
     "Linux": 14
   },
-  "current_revision_platform": "Linux local verification; macOS evidence from matching-commit CI",
-  "known_limits": [
-    "Agent acceptance is not scientific certification; metric direction, aggregation consistency and original-criterion fidelity require audit.",
-    "Some follow-up reviews may remain undelegated or exhaust their local allocation.",
-    "Full 24-hour availability has not been verified.",
-    "Large prior-input hashing can require memory proportional to input size."
-  ],
-  "direct_peer_discussion": "not included",
-  "release_name": "v0",
-  "release_tag": "v0",
-  "regression_tests": 76,
-  "regression_passed": 74,
-  "regression_skipped": 2
+  "update_compatibility_checks": 16
 }

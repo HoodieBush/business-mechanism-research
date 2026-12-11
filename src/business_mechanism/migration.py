@@ -5,6 +5,7 @@ Original identities/code are archived; scientific records and charges stay exact
 """
 from contextlib import ExitStack
 from copy import deepcopy
+import ast
 import fcntl
 import json
 from pathlib import Path
@@ -21,6 +22,39 @@ def _rows(path, table):
 
 def _sources(package):
     return {p.name: file_hash(p) for p in sorted(package.glob('*.py'))}
+
+
+def _proof_code_compatible(baseline, current):
+    """Conservative implementation checks before replaying each archived proof."""
+    # Submission validation is replayed below in the actual updated critic.
+    # The numerical proof engine must still be byte-identical.
+    for name in ('method_coverage.py',):
+        if not (baseline/name).is_file() or file_hash(baseline/name) != file_hash(current/name):
+            return False
+    def function(path, name, cls=None):
+        if not path.is_file(): return None
+        tree = ast.parse(path.read_text())
+        if cls:
+            tree = next((n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == cls), None)
+            if tree is None: return None
+            if name is None: return ast.dump(tree, include_attributes=False)
+        node = next((n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name), None)
+        return ast.dump(node, include_attributes=False) if node else None
+    for file, name, cls in [('engine.py', None, 'ResearchWorkspace'),
+                            ('workflow.py', 'review_coverage', None),
+                            ('workflow.py', 'recheck_saved_coverage', None)]:
+        before = function(baseline/file, name, cls)
+        if before is None or before != function(current/file, name, cls): return False
+    return True
+
+
+def _proof_contract_compatible(saved, current):
+    if saved == current: return True
+    # This addition displays the unchanged original records/goal. It does not
+    # waive any earlier method/evidence requirement or certify legacy semantics.
+    if isinstance(saved, dict) and 'original_hypothesis_contracts' not in saved:
+        return saved == {k: v for k, v in current.items() if k != 'original_hypothesis_contracts'}
+    return False
 
 
 def migrate_project_copy(source, destination, *, baseline_package, event_id, retain_invalid_paid_reference=False):
@@ -104,6 +138,15 @@ def migrate_project_copy(source, destination, *, baseline_package, event_id, ret
         audit = dest/'migrations'/event_id; audit.mkdir(parents=True)
         shutil.copytree(baseline, audit/'baseline_package', ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
         project_before = deepcopy(project)
+        # History is owned by the project copy. Historical source bytes and
+        # manifest hashes stay unchanged; only mutable deployment paths move.
+        histories = deepcopy(project['settings'].get('project_archives', []))
+        for descriptor in histories:
+            archive = Path(descriptor['path']).resolve()
+            if not archive.is_relative_to(source):
+                raise ValueError('migration_requires_owned_history: export and receive a project-owned projection first')
+            descriptor['path'] = str(dest/archive.relative_to(source))
+        project['settings']['project_archives'] = histories
         immutable_records = _rows(source/'researcher/private/records.sqlite', 'records')
         budget_tables = ('identity', 'attempts', 'flags', 'execution_control')
         budget_before = {}
@@ -122,6 +165,7 @@ def migrate_project_copy(source, destination, *, baseline_package, event_id, ret
             prototype = cls.__new__(cls); prototype.configure_tools()
             updated['tool_contract'] = prototype.tool_schemas()
             updated['settings']['release_sources'] = source_identity()
+            updated['settings']['project_archives'] = deepcopy(histories)
             if cls is Reviewer:
                 updated['settings']['limits'] = deepcopy(project['settings']['limits'])
             else:
@@ -147,8 +191,7 @@ def migrate_project_copy(source, destination, *, baseline_package, event_id, ret
         _, _, proof_ws, _ = open_project(dest, _migration_validation=True)
         try:
             from .workflow import review_contract,recheck_saved_coverage
-            proof_code_unchanged=all((baseline/name).is_file() and file_hash(baseline/name)==file_hash(current/name)
-                for name in ('review_drafts.py','engine.py'))
+            proof_code_unchanged = _proof_code_compatible(baseline, current)
             with proof_ws.db:
                 for entry in copied_clearances:
                     target, version, review_ref=entry
@@ -159,11 +202,24 @@ def migrate_project_copy(source, destination, *, baseline_package, event_id, ret
                         and review.get('target_ref')==target and review.get('target_version')==version
                         and review.get('target_conclusion')=='consistent_in_checked_scope'
                         and coverage.get('clearance_eligible') is True
-                        and coverage.get('review_contract')==contract)
+                        and _proof_contract_compatible(coverage.get('review_contract'), contract))
                     if valid:
                         try:
                             rechecked=recheck_saved_coverage(proof_ws,review,contract)
                             valid=rechecked['clearance_eligible']
+                            if valid:
+                                from .review_drafts import ReviewDrafts
+                                peer_root=dest/'reviews'/review['job_ref']/'critic'
+                                peer_settings=json.loads((peer_root/'private/identity.json').read_text())['settings']
+                                peer=Reviewer(peer_root,peer_root.parent/'inputs',peer_settings,reopen=True)
+                                try:
+                                    original=peer.report()
+                                    fields=peer.tools['record_review'][0].model_fields
+                                    errors=ReviewDrafts(peer).validate(json.dumps({k:v for k,v in original.items() if k in fields}))
+                                    rechecked['submission_validation_errors']=errors
+                                    valid=not errors
+                                finally:
+                                    peer.close()
                         except (ValueError,KeyError,TypeError,OSError) as error:
                             rechecked={'clearance_eligible':False,'error':str(error)};valid=False
                         proof_rechecks.append({'target':target,'review_ref':review_ref,'current_coverage':rechecked,
@@ -189,6 +245,28 @@ def migrate_project_copy(source, destination, *, baseline_package, event_id, ret
                 write_json(path, cp)
                 checkpoint_changes.append({'path': str(path.relative_to(dest)), 'before_hash': old_hash,
                                            'after_hash': digest(cp), 'active_role_instructions_updated': True})
+        recovered_drafts=[]
+        for peer_root in sorted(dest.glob('reviews/*/critic')):
+            # Older prevalidation returned errors without a draft. Recover the
+            # exact authored raw body, without patching or committing anything.
+            identity=peer_root/'private/identity.json'
+            if not identity.exists(): continue
+            settings=json.loads(identity.read_text())['settings']
+            peer=Reviewer(peer_root,peer_root.parent/'inputs',settings,reopen=True)
+            try:
+                from .review_drafts import ReviewDrafts
+                drafts=ReviewDrafts(peer)
+                if drafts.current() or peer.report(): continue
+                for action,body in peer.db.execute('SELECT ref,body FROM actions ORDER BY rowid DESC'):
+                    operation=json.loads(body)
+                    if operation.get('tool')=='validate_review_submission' and operation.get('result',{}).get('valid') is False:
+                        raw=operation['arguments']['raw_arguments']
+                        item=drafts.save(raw,key='migration-prevalidation:'+event_id+':'+action)
+                        recovered_drafts.append({'job_ref':peer_root.parent.name,'origin_action_ref':action,
+                            'raw_hash':digest(raw),'draft_ref':item['draft_ref'],'validation_errors':item['validation_errors'],
+                            'scientific_text_changed':False,'committed':False})
+                        break
+            finally:peer.close()
         if _rows(dest/'researcher/private/records.sqlite', 'records') != immutable_records:
             raise ValueError('migration_scientific_records_changed')
         for table, rows in budget_before.items():
@@ -203,6 +281,14 @@ def migrate_project_copy(source, destination, *, baseline_package, event_id, ret
                    'legacy_clearances_invalidated': old_clearances, 'external_provider_calls': 0,
                    'exact_current_clearances_retained': retained_clearances,
                    'saved_proof_rechecks': proof_rechecks,
+                   'recovered_prevalidation_drafts': recovered_drafts,
+                   'proof_compatibility': {'matching_proof_logic': proof_code_unchanged,
+                       'exact_proof_files': ['method_coverage.py'],
+                       'submission_policy': 'Replay the original authored review under the actual updated critic validator; no new computation or scientific rewrite.',
+                       'matched_workspace_class': 'ResearchWorkspace',
+                       'matched_function_bodies': ['review_coverage', 'recheck_saved_coverage'],
+                       'legacy_display_extension_only': 'original_hypothesis_contracts',
+                       'every_retained_proof_replayed': True, 'scientific_certification': False},
                    'limitations': 'Same pinned engine and drained transport only. Original absolute paths remain historical evidence; resolve current paths via file refs. No automatic execution or authorization extension.'}
         write_json(audit/'receipt.json', receipt)
         write_json(dest/'pause_requested.json', {'at': now(), 'reason': 'Migrated copy awaits explicit resume; original experiment is unchanged.'})

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0rc1
+
+接入研究图与经营证据工作台，补齐历史继承与审查修复。参阅[候选说明](docs/releases/v0.2.0rc1.md)。
+
+
 ## v0 — 2026-11-06
 
 Initial v0 release of the business mechanism research system.

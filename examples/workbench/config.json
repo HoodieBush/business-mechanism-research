@@ -1,0 +1,9 @@
+{
+  "actors": [
+    {"id": "researcher", "role": "researcher", "context": "cabinet research"},
+    {"id": "archive", "role": "executor", "context": "verified operating ledger"},
+    {"id": "reviewer", "role": "critic", "context": "independent scope check"}
+  ],
+  "limits": {"messages": 12, "message_bytes": 24000},
+  "communication": "targeted"
+}

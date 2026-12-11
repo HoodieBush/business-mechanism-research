@@ -104,8 +104,9 @@ def main(output,*,upgrade_project=None,baseline_project=None,baseline_package=No
         peer,job,target=fixture.peer();ws=fixture.ws
         check('installed_package_matches_current_source',lambda:source_identity()=={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in (ROOT/'src/business_mechanism').glob('*.py')} or (_ for _ in ()).throw(AssertionError('installed/source mismatch')))
         def release_views():
-            for name in ('README.md','README.zh-CN.md','DEPLOYMENT_VERIFICATION.md','docs/EVALUATION.md','docs/releases/v0.md'):
-                assert json.loads((ROOT/'RELEASE_STATUS.json').read_text())['release_tag'] in (ROOT/name).read_text()[:2048],'stale current version marker: '+name
+            for name in ('README.md', 'README.zh-CN.md', 'docs/SOURCE_PROVENANCE.md', 'DEPLOYMENT_VERIFICATION.md',
+                         f'docs/releases/v{business_mechanism.__version__}.md'):
+                assert business_mechanism.__version__ in (ROOT/name).read_text()[:2048],'stale current version marker: '+name
             assert json.loads((ROOT/'RELEASE_STATUS.json').read_text())['version']==business_mechanism.__version__
             assert re.search(r'^version:\s*'+re.escape(business_mechanism.__version__)+r'\s*$',(ROOT/'CITATION.cff').read_text(),re.M)
             assert 'tests/update_compatibility.py' in (ROOT/'.github/workflows/ci.yml').read_text()
@@ -144,6 +145,13 @@ def main(output,*,upgrade_project=None,baseline_project=None,baseline_package=No
         def guide_agrees():
             contract=peer.call('get_review_contract',{},'compat-contract');assert contract['submission_format']['protocol']==PROTOCOL
             assert contract['contract']==peer.context()['review_contract']
+            assert contract['submission_format']['parent_feedback_requirements']==peer.context()['parent_feedback_requirements']
+            original=ws.record(target['hypothesis_ref'])
+            bound=contract['contract']['original_hypothesis_contracts'][0]
+            assert bound['original_prediction']==original['prediction'] and bound['original_falsification']==original['falsification']
+            assert bound['original_version']==digest(original)
+            feedback=peer.call('read_memory',{'ref':contract['original_feedback_read_ref'],'offset':0,'limit':12000},'compat-original-feedback')
+            assert not feedback['summary_generated'] and 'researcher_responses' in json.loads(feedback['text'])
             required=['claim_evidence','data_scope','sampling','grouping','transformation','estimator','numeric_claim']
             full=guide({'required_components':required},peer.tools['record_review'][0].model_json_schema())
             components={c['component'] for c in full['complete_example']['coverage_checks']+full['method_check_examples']+[full['numeric_check_example']]}
@@ -175,9 +183,47 @@ def main(output,*,upgrade_project=None,baseline_project=None,baseline_package=No
             payload=runtime.prepare_payload(runtime.payload());names={s['function']['name'] for s in payload['tools']}
             assert len(encoded(payload).encode())<=peer.settings['limits']['max_request_bytes'],'final prepared request exceeds configured byte cap'
             assert 'run_python' not in names and 'query_data' not in names and 'record_review' in names
+            assert 'execute_review_check' in names and 'plan_review_check' not in names
             assert names<=set(peer.tools)
             return {'normal':allocation['normal_requests'],'maximum':allocation['maximum_requests'],'closeout_tools':sorted(names)}
         check('critic_slice_context_and_actual_offered_tools_agree',role_slice_contract)
+        def planned_check_contract():
+            args={'purpose':'Verify the actual minimum under unchanged original criteria.',
+                  'source_refs':[target['ref']],'tool':'query_data',
+                  'arguments':{'sql':'SELECT MIN(value) FROM observations','purpose':'Compatibility exact minimum'}}
+            plan=peer.call('plan_review_check',args,'compat-plan')
+            assert plan['state']=='planned' and plan['target_version']==peer.packet['target_version']
+            assert plan['ref']==peer.call('plan_review_check',args,'compat-plan-duplicate')['ref']
+            result=peer.call('execute_review_check',{'check_ref':plan['ref']},'compat-execute')
+            again=peer.call('execute_review_check',{'check_ref':plan['ref']},'compat-execute-replay')
+            assert result['actual_receipt']==again['actual_receipt']
+            assert result['actual_receipt']['preview'][0][0]==0
+            assert peer.action(result['actual_receipt']['action_ref'])['tool']=='query_data'
+            original=peer.call('read_memory',{'ref':plan['ref'],'offset':0,'limit':12000},'compat-plan-original')
+            assert json.loads(original['text'])['arguments']==args['arguments'] and not original['summary_generated']
+            return {'bound_to_frozen_target':True,'real_computation_receipt':True,'idempotent_replay':True}
+        check('planned_check_schema_execution_and_original_paging_agree',planned_check_contract)
+        def final_payload_contract():
+            from business_mechanism.context_window import fit_final_payload
+            from experiments.insight_research.cost_context_v01.wire import validate_pairs
+            payload=fixture.backend.runtime.payload(fixture.backend.runtime.initial())
+            # Include the actual schema and current live view, then stress the
+            # historical suffix and late execution notice together.
+            payload['messages'].insert(2,{'role':'assistant','content':'Exact historical material '*5000})
+            payload['messages'].insert(3,{'role':'assistant','content':'Current decision: retain ALL original conditions.'})
+            payload['messages'].append({'role':'user','content':'Late execution notice retained.'})
+            original=deepcopy(payload)
+            maximum=ws.settings['limits']['max_request_bytes']
+            ws.settings['limits']['max_request_bytes']=len(encoded({**payload,'messages':[m for i,m in enumerate(payload['messages']) if i!=2]}).encode())+2048
+            try:
+                actual=fit_final_payload(ws,payload)
+                assert len(encoded(actual).encode())<=ws.settings['limits']['max_request_bytes']
+                validate_pairs(actual['messages'])
+                assert payload==original and payload['messages'][-1] in actual['messages']
+                assert any('current_research_context_v1' in m.get('content','') for m in actual['messages'])
+            finally:ws.settings['limits']['max_request_bytes']=maximum
+            return {'actual_schema_and_live_view_retained':True,'late_notice_in_final_budget':True,'whole_historical_turns_only':True}
+        check('complete_final_payload_capacity_includes_late_additions',final_payload_contract)
         def paid_filter_contract():
             runtime=fixture.backend.runtime;journal=runtime.journal
             runtime.cp['messages']=runtime.initial();runtime.save();payload=runtime.payload()
@@ -231,7 +277,36 @@ def main(output,*,upgrade_project=None,baseline_project=None,baseline_package=No
             assert result['retained_clearances']==1 and result['rechecked_proofs']==1
             assert before==fixture.backend.budget.snapshot()
             return result
+        def discussion_surface():
+            from business_mechanism.discussion import Discussion
+            f=fixtures.AgentRepairs();f.setUp();p=None
+            try:
+                p,j,a=f.peer();before=f.backend.budget.snapshot()
+                f.ws.discussion=Discussion(f.project,f.ws);p.discussion=f.ws.discussion;p.discussion_job_ref=j['ref']
+                assert p.context()['current_review_job_ref']==j['ref']
+                raw={'job_ref':j['ref'],'thread_ref':None,'source_ref':None,'reply_to':None,
+                     'intent':'message','message':'Original condition is NOT satisfied; do not summarize away the negation.','evidence_refs':[]}
+                sent=p.call('discuss_review',raw,'surface-message')
+                page=f.ws.call('read_discussion',{'thread_ref':sent['thread_ref'],'offset':0,'limit':48000},'surface-read')
+                data=json.loads(page['text'])
+                assert data['messages'][0]['message']==raw['message'] and data['original_target']==a
+                assert not f.ws.clearance(a['ref']) and f.backend.budget.snapshot()==before
+                return {'both_roles_share_current_schema':True,'original_message_and_target_preserved':True,'no_approval_or_provider_call':True}
+            finally:
+                if p:p.close()
+                f.tearDown()
+        check('direct_discussion_schema_original_delivery_and_status_are_compatible',discussion_surface)
         check('migration_refreshes_active_caches_and_preserves_exact_proof',preserve_proof_and_upgrade)
+        def reference_recovery_chain():
+            import unittest
+            import test_reference_recovery_capacity
+            suite=unittest.defaultTestLoader.loadTestsFromModule(test_reference_recovery_capacity)
+            with io.StringIO() as stream:
+                result=unittest.TextTestRunner(stream=stream).run(suite)
+                assert result.wasSuccessful(),stream.getvalue()
+            return {'cases':result.testsRun,'external_provider_calls':0,
+                    'scope':'Frozen spec citation, invalid/foreign references, prevalidation draft, compaction/reopen/patch/import and append-only explicit capacity.'}
+        check('reference_prevalidation_compaction_import_and_capacity_chain',reference_recovery_chain)
         if upgrade_project:
             check('actual_deployment_copy_matches_previous_frozen_run',lambda:inspect_upgrade(upgrade_project,baseline_project,baseline_package))
         result={'passed':all(checks.values()),'checks':checks,'details':details,'failures':failures,

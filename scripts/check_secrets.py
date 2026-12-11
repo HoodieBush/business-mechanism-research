@@ -1,6 +1,7 @@
 """Scan files or the exact Git index/HEAD. Report paths only, never matches."""
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -19,10 +20,18 @@ def git(*args):
 
 def entries(mode):
     if mode=='all-files':
-        for path in ROOT.rglob('*'):
-            rel=path.relative_to(ROOT)
-            if any(x in EXCLUDED or x.endswith('.egg-info') or x.startswith('acceptance-') for x in rel.parts):continue
-            if path.is_file() and not path.is_symlink():yield str(rel),path.read_bytes()
+        def excluded(name):
+            return name in EXCLUDED or name.endswith('.egg-info') or name.startswith('acceptance-')
+        def traversal_error(error):
+            raise error
+        for directory, directories, files in os.walk(ROOT, topdown=True, followlinks=False, onerror=traversal_error):
+            # Preserve the existing exclusion policy, but prune before walking
+            # historical environments/workspaces that will never be scanned.
+            directories[:] = sorted(name for name in directories if not excluded(name))
+            for name in sorted(files):
+                if excluded(name): continue
+                path = Path(directory)/name
+                if path.is_file() and not path.is_symlink(): yield str(path.relative_to(ROOT)), path.read_bytes()
     elif mode=='staged':
         for raw in git('ls-files','-s','-z').split(b'\0'):
             if not raw:continue

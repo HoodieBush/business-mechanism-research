@@ -1,0 +1,8 @@
+[
+  {"op":"put","actor":"archive","id":"april-ledger","kind":"evidence",
+   "scope":{"population":"demo cabinets","period":"April","unit":"cabinet week","level":"observational"},
+   "content":{"source":"synthetic example row 14",
+     "comparison":{"site":"demo cabinets","owner":"demo operator","window":"April","reference":"original layout","action":"rotated layout"},
+     "ledger":"trial","measurements":{"units_ratio":"0.992","margin_change":"2.50"}}},
+  {"op":"file_receipt","actor":"archive","case":"rotate","request":"april-comparison","ref":{"id":"april-ledger","version":1}}
+]

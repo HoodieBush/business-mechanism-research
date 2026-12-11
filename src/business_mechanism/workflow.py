@@ -64,9 +64,19 @@ def review_contract(ws, target_ref):
     if business and not specs: required.update(METHOD_COMPONENTS)
     disclosure=target['record_type']=='report_draft' and not target.get('assessment_refs')
     if disclosure:required={'record_fidelity'}
+    original_contracts = []
+    from . import convergence
+    for ref in targets:
+        original = ws.record(ref)
+        if original['record_type'] != 'hypothesis': continue
+        h = convergence.get(ws, ref)
+        original_contracts.append({'hypothesis_ref': ref, 'original_version': digest(original),
+            'original_prediction': original['prediction'], 'original_falsification': original['falsification'],
+            'registered_goal': h['goal'], 'original_read_ref': 'original:'+ref})
     return {'target_ref': target_ref, 'target_version': digest(target),
             'review_kind':'disclosure' if disclosure else 'findings',
             'required_components': sorted(required), 'analysis_specs': specs,
+            'original_hypothesis_contracts': original_contracts,
             'missing_spec_targets': missing, 'ready': not missing,
             'acceptance_policy': 'Check the frozen claim, dataset and applicable methods. Observational association does not require causal identification; it cannot be accepted as a causal mechanism. Out-of-scope suggestions are advisory. Negative/inconclusive findings can be correct and deliverable.',
             'repair': 'Register an exact analysis spec before request_review. Use a new scientific version when a consumed snapshot/lineage cannot be changed. close_research_stage preserves honest unresolved work without granting clearance.'}
@@ -94,13 +104,37 @@ def review_coverage(peer, body):
     return report
 
 
+def feedback_requirements(peer):
+    prior = peer.packet.get('previous_feedback') or {}
+    required = set()
+    if peer.packet.get('release_feedback_contract') == 'original-feedback-v1':
+        relevant = {peer.packet['target_ref'], prior.get('target_ref')}
+        relevant.update(peer.packet.get('candidate_record', {}).get('assessment_refs', []))
+        relevant.update(h['ref'] for h in peer.packet.get('original_hypotheses', []))
+        required = {i['issue_id'] for i in prior.get('issues', [])
+                    if i['issue_id'] in prior.get('open_issue_ids', []) and i.get('blocking')
+                    and i.get('basis') != 'conjecture' and relevant.intersection(i['affected_refs'])}
+    return {'original_review_ref': prior.get('ref'), 'blocking_issue_ids': sorted(required),
+            'read_ref': 'review_feedback:original', 'consistent_requires': ['resolved', 'retracted'],
+            'policy': 'This index is not a paraphrase of the issues. Read their exact original conditions. Use authored prior_issue_updates and actual checks; still_open requires changes_needed or insufficient_evidence.'}
+
+
 def coverage_errors(peer, body):
     if body.get('phase') != 'complete' or body.get('target_conclusion') != 'consistent_in_checked_scope':
         return []
+    errors = []
+    feedback = feedback_requirements(peer)
+    updates = body.get('prior_issue_updates', {})
+    missing = [i for i in feedback['blocking_issue_ids'] if updates.get(i) not in ('resolved', 'retracted')]
+    if missing:
+        errors.append({'path': '/prior_issue_updates', 'error_code': 'original_feedback_unresolved',
+            'issue_ids': missing, 'original_review_ref': feedback['original_review_ref'],
+            'read_ref': feedback['read_ref'],
+            'repair': 'Read the exact original issue and responses. Independently resolve/retract each blocking parent issue using actual checks, or complete changes_needed/insufficient_evidence. A reply or new version does not itself resolve an issue.'})
     report = review_coverage(peer, body)
     if report['clearance_eligible']:
-        return []
-    return [{'path': '/coverage_checks', 'error_code': 'coverage_incomplete', 'coverage': report,
+        return errors
+    return errors+[{'path': '/coverage_checks', 'error_code': 'coverage_incomplete', 'coverage': report,
              'repair': 'Use get_review_contract for actual computation and Python/SQL source-read receipts. Numeric claims need independent computation; methods may use explicit source_inspected /text contains checks with justification, or explained shared computations linked to exact executed code fragments. Do not invent distinct numeric fields for each method. If evidence is still inadequate, complete insufficient_evidence and state the actual unchecked scope.'}]
 
 

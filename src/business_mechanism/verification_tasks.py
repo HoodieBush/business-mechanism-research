@@ -22,9 +22,88 @@ def followup(ws, target_ref):
             'reason':'The previous review completed without method coverage; request a bounded directed revalidation of the unchanged target. This is not a new sample or automatic approval.'}
 
 
+def current_targets(ws):
+    """Current versions across the entire archive, never a recency-only scan."""
+    latest = {}
+    for a in ws.records('assessment'):
+        latest[a['hypothesis_ref']] = a['ref']
+    from experiments.insight_research.critic_v01.shared import lifecycle
+    targets = set(latest.values()) | {k['ref'] for k in ws.records('knowledge')}
+    return {ref for ref in targets if (state := lifecycle(ws.db, ref))['status'] == 'active'
+            and not state['replacement_ref']}
+
+
 def repair_tasks(ws):
-    tasks=[task for a in reversed(ws.records('assessment')[-16:]) if (task:=followup(ws,a['ref']))['eligible']]
-    return sorted(tasks,key=lambda task:len(task['missing_components']))[:4]
+    targets = current_targets(ws)
+    refs = [r[0] for r in ws.db.execute("SELECT ref FROM records WHERE kind IN ('assessment','knowledge') ORDER BY rowid")]
+    tasks = [task for ref in refs if ref in targets and (task := followup(ws, ref))['eligible']]
+    # Oldest eligible work first. The display is bounded separately from discovery.
+    return tasks
+
+
+def verification_queue(ws):
+    """Execution obligations, including undelegated and explicitly handed-off work."""
+    targets = current_targets(ws)
+    delegated = {r[0] for r in ws.db.execute('SELECT job_ref FROM review_delegations')}
+    blocks = {r[0]: r[1] for r in ws.db.execute('SELECT job,reason FROM release_task_state')}
+    values = []
+    for job in ws.jobs():
+        if job['status'] not in ('pending', 'running'):
+            continue
+        target = ws.record(job['target_ref'])
+        current = target['ref'] in targets or (target['record_type'] == 'report_draft'
+            and target['ref'] == ws.records('report_draft')[-1]['ref'])
+        ready = review_contract(ws, job['target_ref'])['ready'] if current else False
+        reason = blocks.get(job['ref'])
+        if reason and reason.startswith('review_not_ready:') and ready:
+            reason = None  # The authoritative request path clears this obsolete block.
+        state = ('superseded_target' if not current else 'blocked_execution' if reason else
+                 'needs_analysis_spec' if not ready else 'delegated' if job['ref'] in delegated else 'needs_dispatch')
+        values.append({'job_ref': job['ref'], 'target_ref': job['target_ref'],
+                       'target_version': job['target_version'], 'state': state, 'reason': reason,
+                       'owner': 'critic' if state == 'delegated' else 'researcher',
+                       'next_tool': 'request_review' if state == 'needs_dispatch' else None,
+                       'scientific_status_changed': False})
+    return values
+
+
+def dispatch_next(ws):
+    """Idempotently admit one ready latest claim through the ordinary permissions."""
+    if ws.delegated_jobs() or ws.unanswered():
+        return None
+    for item in verification_queue(ws):
+        if item['state'] != 'needs_dispatch':
+            continue
+        with ws.db:
+            if not ws.job(item['job_ref']).get('parent_review_ref') and not dispatch_admitted(ws, 'dispatch:'+item['job_ref']):
+                return None
+            return ws._checked_dispatch('request_review', {'job_ref': item['job_ref'],
+                'reason': 'Workflow dispatch of an existing ready current claim; preserve original criteria and independent review.'},
+                'workflow-dispatch:'+item['job_ref'])
+    return None
+
+
+def dispatch_admitted(ws, identity):
+    """One durable owner decision opportunity; never reset it on restart.
+
+    Normal candidate creation does not silently override an explicit stop or
+    handoff. A missed delegation is repaired after one researcher request, or
+    immediately at a registered goal closeout / after active work has ended.
+    """
+    from . import convergence
+    active = convergence.active_refs(ws)
+    selected = convergence.focus(ws)
+    if not active: return True
+    if selected:
+        usage = convergence.usage(ws, selected['hypothesis_ref']); policy = convergence.policy(ws)
+        if usage['requests'] >= policy['hypothesis_requests'] or usage['test_runs'] >= policy['hypothesis_test_runs']:
+            return True
+    path = ws.private/'transport.json'
+    attempts = __import__('json').loads(path.read_text()).get('attempts', 0) if path.exists() else 0
+    key = 'release_verification_dispatch_grace:'+identity
+    ws.db.execute('INSERT OR IGNORE INTO meta VALUES (?,?)', (key, str(attempts)))
+    original = ws.db.execute('SELECT value FROM meta WHERE key=?', (key,)).fetchone()[0]
+    return attempts > int(original)
 
 
 def unpublished_findings(ws, *, include_deferred=False):

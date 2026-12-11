@@ -3,7 +3,7 @@ from copy import deepcopy
 import json
 import re
 
-PROTOCOL = 'covered-review-v2'
+PROTOCOL = 'covered-review-v3'
 
 
 def clean_example():
@@ -39,7 +39,7 @@ def rewrite_examples(text):
     return text
 
 
-def guide(contract, schema):
+def guide(contract, schema, *, feedback=None):
     methods=[]
     for component in contract.get('required_components',[]):
         if component in ('numeric_claim','claim_evidence','record_fidelity'):continue
@@ -47,6 +47,7 @@ def guide(contract, schema):
             'output_pointer':'/text','relation':'contains','expected':'从真实源码逐字复制至少8字符片段',
             'justification':'明确说明该实际代码片段如何实现本组件，不能复制此教学占位文字。'})
     return {'protocol':PROTOCOL,'required_fields':schema.get('required',[]),
+        'parent_feedback_requirements': feedback or {},
         'required_coverage_components':contract.get('required_components',[]),
         'rules':['coverage_checks必须显式给出；consistent必须覆盖当前contract全部组件，例子中的minimum不是当前任务字段。',
             '数字来自真实query_data/read_data_result/run_python输出；源码检查不能代替数字。',
@@ -54,6 +55,9 @@ def guide(contract, schema):
             'source_inspected使用/text、contains、逐字源码片段及至少20字符的具体justification。不要把解释拼进expected。',
             '只使用computation_actions列出的实际action_ref和output_pointer；不能把/parsed_stdout/minimum或/n示例直接当本任务路径。',
             '预检失败只修对应字段。草稿valid后按commit_call单独提交；不必再次重写完整意见。'],
+        'reference_types': {'analysis_spec_ref': '当前冻结规范可用于source_refs或artifact_refs，表示方法来源；read_memory可分页读取。不能作为affected_refs、计算动作或事实前提。',
+                            'affected_refs': '只能引用收到的实际科学对象。',
+                            'action_ref': '引用实际动作；数值核验使用computation_actions中的真实计算与输出路径。'},
         'complete_example':clean_example(),'method_check_examples':methods,
         'numeric_check_example':{**deepcopy(clean_example()['coverage_checks'][0]),'component':'numeric_claim'},
         'disclosure_check_example':{'component':'record_fidelity','basis':'record_checked','action_ref':'check:EXAMPLE_DISCLOSURE_AUDIT',

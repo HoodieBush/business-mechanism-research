@@ -17,7 +17,9 @@ from .business_tools import BusinessTools, DurableToolsRuntime
 from .allocations import review_allocation
 from .method_coverage import coverage_report
 from . import convergence
+from experiments.insight_research.project_stages_v01.archive import ArchiveAccess
 import json
+import re
 
 
 def source_identity():
@@ -148,10 +150,36 @@ class SQLiteWorkspace(ResearchWorkspace):
     environment_class = SQLiteEnvironment
 
 
-class Reviewer(BusinessTools, CheckedReviewer):
+class Reviewer(BusinessTools, ArchiveAccess, CheckedReviewer):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         restrict_worker(self)
+
+    def prior_action(self, ref):
+        """Keep the pinned provenance checks while hashing large inputs in chunks."""
+        from .data_jobs import file_hash
+        parent = self.packet.get('previous_feedback') or {}
+        if ref not in {c['action_ref'] for c in parent.get('checks_performed', [])}:
+            raise ValueError('Prior action must be explicitly listed in this directed parent review.')
+        item = self.view.record(ref)
+        if item.get('record_type') != 'review_action' or self.view.review(ref)['status'] != 'active':
+            raise ValueError('Active attributed prior review action required; withdrawn work cannot be reused.')
+        if not re.fullmatch(r'J[0-9a-f]{16}', item.get('job_ref', '')):
+            raise ValueError('Valid origin review job identity required.')
+        operation = item['operation']
+        if operation.get('result', {}).get('ok') is False or operation.get('result', {}).get('execution', {}).get('ok') is False:
+            raise ValueError('A failed prior tool is not reusable computation.')
+        prior = self.root.parents[2]/'reviews'/item['job_ref']/'inputs/public'
+        if not prior.is_dir():
+            raise ValueError('Original public input snapshot unavailable; recompute instead.')
+        old = {str(p.relative_to(prior)): file_hash(p) for p in prior.rglob('*') if p.is_file()}
+        current = {str(p.relative_to(self.public)): file_hash(p) for p in self.public.rglob('*') if p.is_file()}
+        if old != current:
+            raise ValueError('Public inputs changed since prior computation; recompute instead.')
+        return item, {'source_action_ref': ref, 'source_action_version': digest(item),
+            'origin_job_ref': item['job_ref'], 'origin_tool': operation['tool'],
+            'kind': 'reused_prior_tool_output', 'new_computation_in_this_review': False,
+            'public_input_versions': current, 'scientific_certification': False}
 
 
 class ErrorDeliveryRecovery:
@@ -192,6 +220,10 @@ class ReviewerRuntime(DurableToolsRuntime,ErrorDeliveryRecovery,PreviousReviewer
 
 
 class Backend(PreviousBackend):
+    def researcher_step(self):
+        waiting=self.discussion.pending() if self.discussion else None
+        return self.runtime.run(0) if waiting and waiting['waiting_on']!='researcher' else super().researcher_step()
+
     def prepare_job(self, job):
         inputs = super().prepare_job(job)
         packet = json.loads((inputs/'packet.json').read_text())
@@ -200,6 +232,7 @@ class Backend(PreviousBackend):
         if (inputs.parent/'critic/private/identity.json').exists():
             return inputs  # Frozen legacy projection; never rewrite consumed input.
         packet['release_review_contract'] = review_contract(self.ws, job['target_ref'])
+        packet['release_feedback_contract'] = 'original-feedback-v1'
         write_json(inputs/'packet.json', packet)
         manifest = json.loads((inputs/'manifest.json').read_text())
         manifest['files_sha256']['packet.json'] = sha(inputs/'packet.json')
@@ -225,6 +258,11 @@ class Backend(PreviousBackend):
             raise ValueError('Release source identity changed; use the pinned version to resume.')
         self.root = Path(root).resolve()
         self.ws, self.model, self.budget = workspace, model, execution_budget
+        self.discussion=None
+        if workspace.settings.get('discussion_policy',{}).get('enabled'):
+            from .discussion import Discussion
+            self.discussion=Discussion(self.root,workspace)
+            workspace.discussion=self.discussion
         self.reserve = workspace.settings['execution_policy']['closeout_reserve_tokens']
         workspace.study_budget = execution_budget
         self.guard = ProgressGuard(self.root, workspace, execution_budget)
@@ -244,22 +282,31 @@ class Backend(PreviousBackend):
         inputs = self.prepare_job(job)
         allocation = review_allocation(self.ws, self.budget, job['ref'])
         settings = {'research_profile': 'paired_critic_v1', 'model_config': self.model,
+                    'project_archives': deepcopy(self.ws.settings.get('project_archives', [])),
                     'limits': {**self.ws.settings['limits']},
                     'release_sources': source_identity()}
         root = self.root/'reviews'/job['ref']/'critic'
         peer = Reviewer(root, inputs, settings, reopen=root.exists())
+        if self.discussion:
+            peer.discussion=self.discussion;peer.discussion_job_ref=job['ref']
         peer.study_budget = self.budget
         peer.review_allocation = allocation
         try:
             journal = ExecutionJournal(peer, self.model, self.budget, 'critic:'+job['ref'], memory=False, guard=self.guard)
+            waiting=self.discussion.pending() if self.discussion else None
+            if waiting and waiting['job_ref']==job['ref'] and waiting['waiting_on']!='critic':model_steps=0
             with self.ws.db:
                 self.ws.db.execute("UPDATE review_jobs SET status='running' WHERE ref=?", (job['ref'],))
             result = ReviewerRuntime(peer, self.model, journal=journal).run(model_steps)
             if result['status'] == 'completed':
+                if self.discussion:self.discussion.expire(job['ref'],'review_completed')
                 self.import_feedback(job, peer)
                 with self.ws.db:
                     self.ws.db.execute('DELETE FROM release_task_state WHERE job=?', (job['ref'],))
-            elif 'review_execution_blocked:' in result.get('reason', ''):
+            elif any(marker in result.get('reason', '') for marker in (
+                    'review_execution_blocked:', 'final_request_capacity:',
+                    'bounded fixed context cannot fit', 'fixed research view exceeds capacity')):
+                if self.discussion: self.discussion.expire(job['ref'], result['reason'])
                 with self.ws.db:
                     self.ws.db.execute('INSERT OR REPLACE INTO release_task_state VALUES (?,?,?)',
                         (job['ref'], 'blocked_execution', result['reason']))

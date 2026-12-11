@@ -139,8 +139,8 @@ class ExecutionJournal(Cooldown, ContextStudyJournal):
             if left <= 8 or state['requests_without_structural_progress'] >= self.guard.warn:
                 payload = {**payload, 'messages': [*payload['messages'], {'role': 'user', 'content':
                     f'Execution notice: {left} shared requests remain. Save actual evidence and revisions, or deliver an honest unresolved stage. Reuse unchanged work; necessary checks remain available.'}]}
-            if len(encoded(payload).encode()) > self.ws.settings['limits']['max_request_bytes']:
-                raise Pending('request including execution notice exceeds context bound')
+            from .context_window import fit_final_payload
+            payload = fit_final_payload(self.ws, payload)
         if paid and digest(payload) != paid['request_hash']:
             raise Pending('durable role request identity mismatch')
         if self.state.get('delivery'):
@@ -160,7 +160,8 @@ class ExecutionJournal(Cooldown, ContextStudyJournal):
             record = json.loads(receipt.read_text())
         else:
             snap = self.snapshot()
-            if self.state['attempts'] >= self.ws.settings['limits']['max_http_attempts']:
+            role_ceiling = self.study.role_request_ceiling() if hasattr(self.study, 'role_request_ceiling') else self.ws.settings['limits']['max_http_attempts']
+            if self.state['attempts'] >= role_ceiling:
                 raise Pending('registered role request cap reached')
             if snap['status'] != 'open' or reservation_bound(payload) > snap['remaining_admission_tokens']:
                 raise Pending('shared execution admission does not fit; no request sent')

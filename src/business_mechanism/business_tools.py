@@ -12,9 +12,12 @@ from .method_coverage import AnalysisSpec, CoverageCheck
 from . import convergence
 from .tool_errors import durable_call
 from .workflow import (review_contract, review_coverage, coverage_errors, action_catalog,
-                       close_stage, stage_outcome, stage_health, delivery_preflight)
+                       close_stage, stage_outcome, stage_health, delivery_preflight, feedback_requirements)
 from . import verification_tasks
 from .submission_protocol import guide as submission_guide, draft_receipt
+from .discussion import TOOLS as DISCUSSION_TOOLS
+from . import review_checks
+from . import research_methods
 
 
 class Input(BaseModel):
@@ -89,6 +92,11 @@ class Claim(Input):
     target_ref: str
 
 
+class QueuePage(Input):
+    offset: int = Field(default=0, ge=0)
+    limit: int = Field(default=20, ge=1, le=100)
+
+
 class CloseStage(Input):
     outcome: Literal['unresolved', 'blocked']
     reason: str = Field(min_length=10)
@@ -113,19 +121,53 @@ DRAFT_TOOLS = {
 
 
 class BusinessTools:
+    def references(self, refs):
+        from .analysis_references import resolve
+        for ref in refs:
+            if ref.startswith('analysis:'):
+                resolve(self, ref)
+            else:
+                super().references([ref])
+
+    def experience_context(self):
+        if self.settings.get('experience_mode') == 'manual':
+            return {'mode':'manual', 'items':[], 'history_available':bool(self.archive_descriptors()),
+                    'policy':'Explicit history is searchable; no automatic experience selection or truth promotion.'}
+        return super().experience_context()
+
+    def premise(self, ref):
+        if ref.startswith('analysis:'):
+            raise ValueError('Analysis specifications describe methods, not factual premises.')
+        if research_methods.is_carrier(self, ref):
+            raise ValueError('A research-method review carrier is never a factual premise or automatic policy activation')
+        return super().premise(ref)
+
+    def normalize_submission(self, name, args):
+        if name in DISCUSSION_TOOLS:
+            # A quoted ID in prose is the author's exact message, not a request
+            # to rewrite all matching strings through the legacy alias resolver.
+            return deepcopy(args), {'aliases':{},'explicit_action_links':{}}
+        return super().normalize_submission(name,args)
+
     def configure_tools(self):
-        self.tools = {**type(self).tools, **DATA_TOOLS}
+        self.tools = {**type(self).tools, **DATA_TOOLS, **DISCUSSION_TOOLS}
         if 'record_review' in self.tools:
+            model, description = self.tools['search_memory']
+            self.tools['search_memory'] = (create_model('HistoricalPeerSearch', __base__=model,
+                archive_stage=(str | None, None), include_history=(bool, True)),
+                description+' archive_stage searches the same explicitly received historical originals as the researcher. Empty query enumerates, then page next_offset; old opinions are not current truth.')
             self.tools.update(DRAFT_TOOLS)
+            self.tools.update(review_checks.TOOLS)
             model, description = self.tools['record_review']
             self.tools['record_review'] = (create_model('CoveredReview', __base__=model,
                 coverage_checks=(list[CoverageCheck], Field(default_factory=list,description='Explicit actual evidence assertions. complete+consistent requires every component from get_review_contract. Numeric JSON pointers must exist in the cited computation; plain computed text uses /stdout_lines/index with exact eq. Source inspection needs /text contains and component-specific justification.'))), description+' Read get_review_contract.submission_format for the current complete format; old review examples are historical.')
             model,description=self.tools['run_python']
             self.tools['run_python']=(model,description+' For review coverage, emit a single JSON value with print(json.dumps(...)); actual JSON fields determine /parsed_stdout paths. Plain text is available by exact /stdout_lines/index equality.')
-            self.tools['get_review_contract'] = (Empty, 'Read frozen requirements and exact successful computation action refs/output JSON pointers. Metadata reads cannot satisfy numeric coverage.')
-            self.tools['validate_review_submission'] = (SaveDraft, 'Locally preflight exact record_review JSON, including actual output coverage. No LLM and no review is committed.')
+            self.tools['get_review_contract'] = (Empty, 'Read frozen requirements, citable analysis metadata and exact computation refs/output pointers. Metadata reads cannot satisfy numeric coverage.')
+            self.tools['validate_review_submission'] = (SaveDraft, 'Persist and preflight exact record_review JSON; returns draft_ref/hash, field errors and commit_call when valid. No LLM or review commitment.')
             self.tools['inspect_report_disclosure'] = (Empty, 'Audit a report with no certified findings: actual received hypothesis coverage and absence of certified findings. Only record_fidelity, never numerical/method proof or hypothesis clearance.')
         else:
+            self.tools.update(research_methods.TOOLS)
             model, description = self.tools['save_hypothesis']
             self.tools['save_hypothesis'] = (create_model('QueuedHypothesis', __base__=model,
                 activation=(Literal['active', 'backlog'], 'active')), description)
@@ -136,6 +178,7 @@ class BusinessTools:
             self.tools['get_claim_readiness'] = (Claim, 'Read exact review requirements, specification readiness and current clearance for any received claim, including prior stages.')
             self.tools.update({
                 'get_research_agenda': (Empty, 'Read durable active hypotheses, immutable goals, budgets, backlog and endpoints. Finish focus before opening new branches.'),
+                'get_verification_queue': (QueuePage, 'Page all current verification obligations, including undelegated, blocked and superseded targets. Discovery is not limited to recent records. No polling or automatic clearance.'),
                 'request_revalidation': (Revalidation, 'Schedule a bounded directed followup when a completed review left method coverage incomplete. Exact expected_review_ref required; original target/criteria/opinion/costs unchanged. Not a status poll or automatic approval.'),
                 'focus_hypothesis': (convergence.Focus, 'Activate/focus an existing backlog H within the WIP bound. Terminal hypotheses require a new version.'),
                 'set_hypothesis_goal': (convergence.Goal, 'Freeze claim level, success/falsification and inconclusive criteria BEFORE registering a test. Changed criteria need a new H.'),
@@ -156,6 +199,8 @@ class BusinessTools:
         self.db.execute('CREATE TABLE IF NOT EXISTS release_closeout_scopes(attempt INTEGER PRIMARY KEY,scope TEXT)')
         self.db.execute('CREATE TABLE IF NOT EXISTS release_reported_endpoints(hypothesis TEXT,operation TEXT,report TEXT,PRIMARY KEY(hypothesis,operation))')
         self.db.commit()
+        if not hasattr(self, 'view'):
+            research_methods.initialize(self)
         convergence.initialize(self)
         if not hasattr(self, 'view'):
             with self.db:
@@ -182,12 +227,27 @@ class BusinessTools:
 
     def context(self):
         context = deepcopy(super().context())
+        budget = getattr(self, 'study_budget', None)
+        if budget is not None and hasattr(budget, 'ceilings'):
+            with budget.connect() as db:
+                tokens, requests = budget.ceilings(db)
+            resources = context.setdefault('resources', {})
+            resources['limits'] = {**resources.get('limits', {}),
+                                   'token_allowance': tokens, 'max_http_attempts': requests}
+            context['common_execution_usage'] = budget.snapshot()
+        if getattr(self,'discussion',None):
+            context['direct_peer_discussion']=self.discussion.context(self)
+            if hasattr(self,'view'):context['current_review_job_ref']=self.discussion_job_ref
         context['large_data_tools'] = {
             'workflow': 'get_data_profile -> start_data_job -> read_data_result. Compute is scheduled without model polling.',
             'query_data': 'Small interactive path only: 10 million SQLite VM steps and 100000 result rows. Use a full data job for large scans/aggregates.',
             'coverage': 'Job completion covers only its declared query; it does not certify an estimator or causal interpretation.'}
         if 'record_review' in self.tools:
             context['repair_packet'] = ReviewDrafts(self).packet()
+            context['project_research_history'] = self.archive_context()
+            context['planned_review_checks'] = review_checks.index(self)
+            context['original_feedback_read_ref'] = 'review_feedback:original'
+            context['parent_feedback_requirements'] = feedback_requirements(self)
             context['review_contract'] = self.packet.get('release_review_contract', {'legacy_snapshot': True})
             context['coverage_action_catalog_tool'] = 'get_review_contract'
             allocation = getattr(self, 'review_allocation', None)
@@ -214,7 +274,12 @@ class BusinessTools:
                     'current_contracts_shown': min(8, len(current)), 'prior_claim_refs': [a['ref'] for a in unverified if not self.after_marker(a['ref'])][-8:],
                     'tool': 'get_claim_readiness', 'policy': 'Read exact old claims on demand. Prior model-authored state is not an authoritative clearance.'}
                 context['research_agenda'] = convergence.agenda(self)
-                context['verification_repair_tasks']=verification_tasks.repair_tasks(self)
+                repairs = verification_tasks.repair_tasks(self)
+                context['verification_repair_tasks'] = repairs[:4]
+                context['verification_repair_tasks_total'] = len(repairs)
+                queue = verification_tasks.verification_queue(self)
+                context['verification_queue'] = {'total': len(queue), 'items': queue[:8],
+                    'read_tool': 'get_verification_queue', 'display_is_partial': len(queue) > 8}
                 context['verified_unpublished_findings']=verification_tasks.unpublished_findings(self)[-8:]
                 context['deferred_verified_findings']=[a for a in verification_tasks.unpublished_findings(self,include_deferred=True) if a['publication_handoff']][-8:]
                 context['workflow_phase']=verification_tasks.phase(self)
@@ -292,7 +357,43 @@ class BusinessTools:
         return result
 
     def dispatch(self, name, args, key):
+        if name in ('read_memory', 'read_artifact') and args.get('ref', '').startswith('analysis:'):
+            from .analysis_references import resolve
+            value = resolve(self, args['ref']); text = encoded(value)
+            start = args.get('offset', 0); end = start+args.get('limit', 12000)
+            return {'ref': args['ref'], 'text': text[start:end], 'sha256': digest(value),
+                    'next_offset': end if end < len(text) else None,
+                    'total_characters': len(text), 'scientific_certification': False}
+        if not hasattr(self, 'view') and name == 'research_component':
+            return research_methods.dispatch(self, args, key)
+        if hasattr(self, 'view'):
+            if name in ('read_memory', 'read_artifact') and args.get('ref', '').startswith(('archive:', 'archive_index:')):
+                return self.archive_read(args)
+            if name == 'search_memory':
+                if args.get('archive_stage') is not None:
+                    return self.archive_search(args)
+                args = {k:v for k,v in args.items() if k not in ('archive_stage', 'include_history')}
+        if hasattr(self, 'view'):
+            if name == 'plan_review_check': return review_checks.plan(self, args)
+            if name == 'execute_review_check': return review_checks.execute(self, args['check_ref'])
+            if name in ('read_memory', 'read_artifact') and args['ref'].startswith('review_check:'):
+                return review_checks.read(self, args['ref'], args['offset'], args['limit'])
+            if name in ('read_memory', 'read_artifact') and args['ref'] == 'review_feedback:original':
+                original = {'previous_feedback': self.packet.get('previous_feedback'),
+                            'researcher_responses': self.packet.get('researcher_responses', [])}
+                text = encoded(original); end = args['offset']+args['limit']
+                return {'ref': args['ref'], 'text': text[args['offset']:end], 'version': digest(original),
+                        'total_characters': len(text), 'next_offset': end if end < len(text) else None,
+                        'summary_generated': False}
+        if name in DISCUSSION_TOOLS:
+            board=getattr(self,'discussion',None)
+            if not board:return {'ok':False,'error_code':'discussion_not_enabled','scientific_status_changed':False}
+            return board.send(self,args,key) if name=='discuss_review' else board.read(self,args)
         if not hasattr(self, 'view'):
+            if name == 'get_verification_queue':
+                queue = verification_tasks.verification_queue(self); end = args['offset']+args['limit']
+                return {'total': len(queue), 'items': queue[args['offset']:end],
+                        'next_offset': end if end < len(queue) else None, 'scientific_status_changed': False}
             if name=='save_hypothesis' and args.get('activation','active')=='active':
                 findings=verification_tasks.unpublished_findings(self);repairs=verification_tasks.repair_tasks(self)
                 if findings or repairs:
@@ -317,14 +418,19 @@ class BusinessTools:
         if name == 'close_research_stage':
             return close_stage(self, **args, key=key)
         if name == 'get_review_contract':
+            from .analysis_references import index
             contract=self.packet.get('release_review_contract', {'legacy_snapshot': True})
             return {'contract': contract,
+                    'citable_analysis_metadata': index(self),
                     'computation_actions': action_catalog(self),
-                    'submission_format':submission_guide(contract,self.tools['record_review'][0].model_json_schema()),
+                    'planned_review_checks': review_checks.index(self),
+                    'original_feedback_read_ref': 'review_feedback:original',
+                    'submission_format':submission_guide(contract,self.tools['record_review'][0].model_json_schema(), feedback=feedback_requirements(self)),
                     'failure_exit': 'Declare complete + insufficient_evidence and explicit unchecked_scope when the work cannot be checked; no clearance is then granted.'}
         if name == 'validate_review_submission':
-            errors = ReviewDrafts(self).validate(args['raw_arguments'])
-            return {'valid': not errors, 'validation_errors': errors, 'committed': False}
+            item = ReviewDrafts(self).save(args['raw_arguments'], key='prevalidate:'+key)
+            return {**draft_receipt(item), 'committed': False,
+                    'repair_packet': ReviewDrafts(self).packet()}
         if name == 'record_review':
             errors = coverage_errors(self, args)
             if errors:
@@ -515,7 +621,7 @@ class DurableToolsRuntime:
             if wire_errors: raw['choices'][0]['finish_reason'] = 'invalid_tool_json'
         try:
             calls = raw['choices'][0]['message'].get('tool_calls') or []
-            if len(calls) > 1 and any(c.get('function', {}).get('name') in ('commit_review', 'close_research_stage', 'close_hypothesis') for c in calls):
+            if len(calls) > 1 and any(c.get('function', {}).get('name') in ('commit_review', 'close_research_stage', 'close_hypothesis','discuss_review', 'execute_review_check') for c in calls):
                 raw = deepcopy(raw)
                 raw['choices'][0]['finish_reason'] = 'mixed_review_commit_batch'
         except (KeyError, TypeError, IndexError, AttributeError):
@@ -534,10 +640,6 @@ class DurableToolsRuntime:
                 if call.get('function', {}).get('name') != 'record_review':
                     continue
                 ReviewDrafts(self.ws).save(call['function']['arguments'], key=['response', self.cp['responses'], index])
-            packet = ReviewDrafts(self.ws).packet()
-            if packet:
-                self.cp['messages'].append({'role': 'user', 'content': encoded({'repair_packet': packet})})
-                self.save()
         except (KeyError, TypeError, IndexError, AttributeError):
             pass  # The original malformed transport is retained by native accept.
 
@@ -546,19 +648,20 @@ class DurableToolsRuntime:
         payload = super().prepare_payload(payload)
         if 'record_review' in self.ws.tools:
             packet = ReviewDrafts(self.ws).packet()
+            from .context_window import refresh_live_fields
+            payload = refresh_live_fields(payload, {'repair_packet': packet,
+                'planned_review_checks': review_checks.index(self.ws)})
             allocation = getattr(self.ws, 'review_allocation', {})
             if allocation:
                 attempts = self.journal.state['attempts']
                 payload['messages'].append({'role': 'user', 'content': encoded({'review_slice': allocation,
                     'requests_started': attempts, 'normal_requests_remaining': max(0, allocation['normal_requests']-attempts),
                     'maximum_requests_remaining': max(0, allocation['maximum_requests']-attempts)})})
-            if packet:
-                payload['messages'].append({'role': 'user', 'content': encoded({'repair_packet': packet,
-                    'review_allocation': allocation, 'policy': 'Repair locally with explicit field patches. Repeated unchanged errors end in blocked_execution; retain unresolved scope.'})})
             if allocation and self.journal.state['attempts'] >= allocation.get('closeout_start_request', allocation['normal_requests']):
-                allowed = {*DRAFT_TOOLS, 'record_review', 'read_memory', 'read_artifact', 'get_review_contract', 'validate_review_submission'}
+                allowed = {*DRAFT_TOOLS, 'record_review', 'read_memory', 'read_artifact', 'get_review_contract', 'validate_review_submission',
+                           'execute_review_check', 'read_data_result', 'get_data_job', 'read_discussion', 'discuss_review'}
                 payload['tools'] = [s for s in payload['tools'] if s['function']['name'] in allowed]
-                payload['messages'].append({'role': 'user', 'content': 'Review closeout: no new computations or research questions. Submit checks already performed and exact unchecked scope now. If coverage is incomplete, complete with insufficient_evidence; do not remain in a checkpoint or invent coverage. Remaining requests are for submission and explicit field repair.'})
+                payload['messages'].append({'role': 'user', 'content': 'Review closeout: no new research questions or unplanned computations. execute_review_check can finish one previously registered exact check; read its actual results and use the remaining finite requests for final review/repair. If coverage remains incomplete, complete insufficient_evidence with exact unchecked scope. Agreement or a planned check is not verification.'})
         else:
             if verification_tasks.phase(self.ws)=='choose_next_goal':
                 payload['tools']=[s for s in payload['tools'] if s['function']['name']!='finish_research']
@@ -575,9 +678,20 @@ class DurableToolsRuntime:
                          'update_research_state','finish_research','close_research_stage','close_hypothesis'}
                 payload['tools']=[s for s in payload['tools'] if s['function']['name'] in allowed]
                 payload['messages'].append({'role':'user','content':'All empirical H tasks are closed; use the bounded verification/delivery closeout. Prior recorded endpoint dispositions are mechanically disclosed by finish_research. Do not repeatedly rebuild historical IDs or start new computations in this closeout slice.'})
-        if len(encoded(payload).encode()) > self.ws.settings['limits']['max_request_bytes']:
-            raise Pending('request including pinned repair packet exceeds capacity; raw draft retained')
-        return payload
+        board=getattr(self.ws,'discussion',None)
+        if board:
+            view = board.context(self.ws)
+            from .context_window import refresh_live_fields
+            payload = refresh_live_fields(payload, {'direct_peer_discussion': view})
+            if any(t.get('activation_required') for t in view['threads']):
+                allowed = {'discuss_review', 'read_discussion', 'read_memory', 'read_artifact'}
+                payload['tools'] = [s for s in payload['tools'] if s['function']['name'] in allowed]
+                payload['messages'].append({'role':'user','content':
+                    'An explicit rebuttal has opened a direct original-text exchange. Read the original issue and send discuss_review to its author. This activation has at most two model requests; no scientific outcome is inferred.'})
+        else:
+            payload['tools']=[s for s in payload['tools'] if s['function']['name'] not in DISCUSSION_TOOLS]
+        from .context_window import fit_final_payload
+        return fit_final_payload(self.ws, payload)
 
     def run(self, *args, **kwargs):
         if 'record_review' not in self.ws.tools and stage_outcome(self.ws):

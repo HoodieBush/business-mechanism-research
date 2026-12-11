@@ -1,0 +1,16 @@
+[
+  {"op":"put","actor":"researcher","id":"traffic","kind":"question",
+   "scope":{"population":"demo cabinets","period":"April","unit":"cabinet week","level":"observational"},
+   "content":{"question":"Does the layout change reduce whole-cabinet volume?"}},
+  {"op":"frontier","actor":"researcher","refs":[{"id":"traffic","version":1}]},
+  {"op":"open_case","actor":"researcher","id":"rotate","proposal":"Rotate the two observed slots",
+   "research_scope":{"population":"demo cabinets","period":"April","unit":"cabinet week","level":"observational"},
+   "comparison":{"site":"demo cabinets","owner":"demo operator","window":"April","reference":"original layout","action":"rotated layout"},
+   "ledgers":["trial"],"criteria":{"units_ratio":{"limit":"0.98","strict":false},"margin_change":{"limit":0,"strict":true}},
+   "basis":[{"id":"traffic","version":1}]},
+  {"op":"request_evidence","actor":"researcher","case":"rotate","id":"april-comparison",
+   "criterion":"Whole-cabinet unit ratio and margin change",
+   "comparison":"April, original vs rotated layout",
+   "if_supported":"Review whether a bounded pilot may be warranted",
+   "if_unsupported":"Keep the current layout or seek missing evidence"}
+]

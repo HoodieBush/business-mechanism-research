@@ -19,7 +19,7 @@ def review_allocation(owner, budget, job_ref):
     return {'job_ref': job_ref, 'normal_requests': normal, 'repair_reserve_requests': reserve,
             'closeout_start_request': max(0, normal-2),
             'maximum_requests': normal+reserve, 'additional_allocated': extra,
-            'meaning': 'Final two normal requests and the bounded reserve are for final feedback/repair, including insufficient_evidence without a preexisting draft. Shared attempts, tokens and deadline remain authoritative.'}
+            'meaning': 'Final two normal requests and the bounded reserve allow final feedback/repair and execution of previously registered exact checks. No new check planning or unbounded research. Shared attempts, tokens and deadline remain authoritative; incomplete verification stays explicit.'}
 
 
 def allocate_review_requests(path, job_ref, additional, *, event_id, reason):

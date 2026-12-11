@@ -116,6 +116,15 @@ class WorkflowRobustness(unittest.TestCase):
         self.assertEqual(sum(len(self.ws.jobs(s)) for s in ('pending', 'running', 'completed', 'exhausted')), before_jobs)
         with open_graph(self.backend, thread_id='bounded') as graph:
             state = graph.select({})
+            self.assertEqual(state['route'], 'critic')
+            self.assertIsNone(self.ws.stage_outcome())
+            # Repeated prose cannot discard an admitted review that can still
+            # execute. Once all slices are explicitly blocked, handoff is finite.
+            with self.ws.db:
+                for item in self.ws.jobs('pending')+self.ws.jobs('running'):
+                    self.ws.db.execute('INSERT OR REPLACE INTO release_task_state VALUES (?,?,?)',
+                        (item['ref'], 'blocked_execution', 'Fixture: finite review execution exhausted.'))
+            state = graph.select({})
             self.assertEqual(state['route'], 'deliver')
             delivered = graph.deliver(state)
         self.assertEqual(delivered['status'], 'stage_closed')

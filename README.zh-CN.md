@@ -1,8 +1,10 @@
-# 商业机制研究系统 v0
+# 商业机制研究系统 v0.2.0rc1
 
 提供业务问题、SQLite数据和字段说明，由研究者自主分析、提出可检验假说、执行计算；独立质疑者读取原件并复核，研究者据此回应、修订或保留未决。科学记录、反证、原始意见和累计消耗可追溯。
 
-v0提供本地CLI和同步Python API，使用真实LangGraph调度。运行环境为Python3.12；Linux使用bubblewrap，macOS使用sandbox-exec。当前随包的本地验证覆盖Linux，macOS结果以对应提交的CI为准。科学机制正确性及连续24小时可用性尚未认证，见[评价范围](docs/EVALUATION.md)。
+本候选提供本地CLI和同步Python API，使用真实LangGraph调度。运行环境为Python3.12；Linux使用bubblewrap，macOS使用sandbox-exec。当前随包的本地验证覆盖Linux，macOS结果以对应提交的CI为准。科学机制正确性及连续24小时可用性尚未认证，见[评价范围](docs/EVALUATION.md)。
+
+本版新增[研究图与经营证据工作台](docs/WORKBENCH.zh-CN.md)，支持共享研究前沿、同案补证、独立证据核查及撤证后的提案复议。可以用合成案例零模型运行。详见[版本说明](docs/releases/v0.2.0rc1.md)。
 
 ## 主要能力
 

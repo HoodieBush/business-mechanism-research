@@ -26,7 +26,7 @@ class SubmissionProtocol(unittest.TestCase):
                 self.assertTrue(any(c['action_ref']=='check:EXAMPLE_COMPUTE' for c in value['checks_performed']))
         self.assertNotIn('资源不足只能checkpoint',prompt)
         contract=self.peer.call('get_review_contract',{},'format')
-        self.assertEqual(contract['submission_format']['protocol'],'covered-review-v2')
+        self.assertEqual(contract['submission_format']['protocol'],'covered-review-v3')
         self.assertEqual(contract['submission_format']['required_coverage_components'],['claim_evidence'])
         self.assertNotIn('json_pointer_examples',contract)
 

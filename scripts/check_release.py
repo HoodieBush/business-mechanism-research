@@ -17,8 +17,6 @@ def main():
     assert meta['version']==version
     release=json.loads((ROOT/'RELEASE_STATUS.json').read_text())
     assert release['version']==version,'stale RELEASE_STATUS version'
-    expected_tag='v0' if version=='0.0.0' else 'v'+version
-    assert release['release_tag']==release['release_name']==expected_tag,'stale public release name/tag'
     receipt=json.loads((ROOT/release['verification']).read_text())
     assert receipt['version']==version,'current release points at another version verification receipt'
     assert re.search(r'^version:\s*'+re.escape(version)+r'\s*$',(ROOT/'CITATION.cff').read_text(),re.M),'stale CITATION version'

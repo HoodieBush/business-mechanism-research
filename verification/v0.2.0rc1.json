@@ -1,0 +1,37 @@
+{
+  "version": "0.2.0rc1",
+  "verified_on": "2026-12-11",
+  "platform": "Linux / bubblewrap / Python 3.12",
+  "package": "non-editable wheel built from the candidate sdist",
+  "dependency_versions": "checked against requirements-tested.txt",
+  "checks": {
+    "isolation": 14,
+    "acceptance": 17,
+    "business": 21,
+    "supervisor": 9,
+    "continuation": 9,
+    "update-public": 16
+  },
+  "regression_tests": 126,
+  "previous_v0_deployment_copy": {
+    "identities_checked": 5,
+    "preserved_scientific_records": 34,
+    "retained_clearances": 4,
+    "rechecked_proofs": 4,
+    "external_provider_calls": 0
+  },
+  "workbench_cli_passed": true,
+  "workbench_sdk_history_attachment_passed": true,
+  "workbench_archived_evidence": {
+    "checks_matched": 9,
+    "field_actions": 0,
+    "historical_statuses": {
+      "met": 5,
+      "not_met": 4
+    },
+    "provider_calls": 0,
+    "withdrawal_changed": 7
+  },
+  "macos_matching_revision": "pending CI",
+  "external_provider_calls": 0
+}

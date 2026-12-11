@@ -17,7 +17,7 @@ work/
 runs/
 inputs/
 example-inputs/
-acceptance-*/
+acceptance-*
 *.sqlite
 *.sqlite-*
 *.db

@@ -32,20 +32,40 @@ class ResearchGraph(Previous):
         if pause.exists():
             return {'route': 'pause', 'status': 'pending', 'reason': 'operator requested pause; current paid tool batch drained'}
         ws=self.backend.ws
-        if (not ws.stage_outcome() and not ws.report() and not convergence.active_refs(ws)
+        board=getattr(self.backend,'discussion',None)
+        if board:
+            for job in ws.delegated_jobs():
+                board.ensure_rebuttal_thread(job)
+        discussion=board.pending() if board else None
+        if discussion and not ws.stage_outcome() and state.get('turns',0)<self.max_turns:
+            # Drain outstanding paid batches before yielding to the other role.
+            role=discussion['waiting_on'];job_ref=discussion['job_ref']
+            owner_cp=self.role_checkpoint('researcher','')
+            peer_cp=self.role_checkpoint('critic',job_ref)
+            if owner_cp.get('pending'):role='researcher'
+            elif peer_cp.get('pending'):role='critic'
+            return {'route':role,'job_ref':job_ref,'sequence':state.get('sequence',0)+1,
+                    'status':'running','reason':'Original-text peer discussion; no scientific status inferred.'}
+        if (not ws.stage_outcome() and not ws.report() and state.get('turns', 0) < self.max_turns
                 and not self.backend.runtime.cp.get('pending') and not ws.delegated_jobs()):
+            try:
+                assert_review_work_drained(ws)
+                verification_tasks.dispatch_next(ws)
+            except ValueError as error:
+                if 'requires_drained' not in str(error) and 'requires_finished' not in str(error): raise
             tasks=verification_tasks.repair_tasks(ws)
-            if tasks:
+            if tasks and not ws.delegated_jobs() and not ws.unanswered():
                 try:
                     assert_review_work_drained(ws)
                     task=tasks[0]
                     with ws.db:
-                        verification_tasks.request(ws,{'target_ref':task['target_ref'],'expected_review_ref':task['expected_review_ref'],
-                            'reason':'Workflow priority: complete missing method coverage of this unchanged planned finding before another branch.'},
-                            'workflow-revalidation:'+task['expected_review_ref'])
+                        if verification_tasks.dispatch_admitted(ws, 'repair:'+task['expected_review_ref']):
+                            verification_tasks.request(ws,{'target_ref':task['target_ref'],'expected_review_ref':task['expected_review_ref'],
+                                'reason':'Workflow priority: complete missing method coverage of this unchanged planned finding before another branch.'},
+                                'workflow-revalidation:'+task['expected_review_ref'])
                 except ValueError as error:
                     if 'requires_drained' not in str(error) and 'requires_finished' not in str(error):raise
-        if not self.backend.runtime.cp.get('pending'):
+        if not self.backend.runtime.cp.get('pending') and not ws.delegated_jobs():
             try:
                 with self.backend.ws.db: convergence.enforce_endpoints(self.backend.ws)
             except ValueError as error:
@@ -57,7 +77,7 @@ class ResearchGraph(Previous):
             count = ws.db.execute('SELECT count(*) FROM release_delivery_attempts WHERE stage=? AND fingerprint=?',
                                 (stage_number(ws), fingerprint)).fetchone()[0]
             computing = any(j['status'] in ('queued', 'running') for j in DataJobs(ws).jobs())
-            repairing=any(j.get('parent_review_ref') for j in ws.delegated_jobs())
+            repairing=bool(ws.delegated_jobs())
             if count >= 4 and not computing and not repairing:
                 with ws.db:
                     outcome = close_stage(ws, outcome='blocked', reason='Repeated delivery without new evidence or coverage; bounded unresolved handoff.',

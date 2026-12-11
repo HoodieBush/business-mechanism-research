@@ -10,7 +10,7 @@ import sys
 import time
 from experiments.insight_research.common import Pending, digest, now, sha, write_json
 from experiments.insight_research.growth_probe_v01.environment import World
-from experiments.insight_research.paired_v01.budget import StudyBudget
+from .capacity import CapacityBudget as StudyBudget
 from experiments.insight_research.prompt_runtime_v05.prompts import source_identity as prompt_sources
 from .data import SQLiteWorld
 from .engine import Backend, ResearchWorkspace, SQLiteWorkspace, source_identity
@@ -34,7 +34,8 @@ def validate_model(model, root):
         raise ValueError('Credential file must be outside the project directory.')
 
 
-def create_project(path, question, model, *, data=None, demo=None, limits=None, wall_seconds=7200, max_stages=2):
+def create_project(path, question, model, *, data=None, demo=None, limits=None, wall_seconds=7200, max_stages=2, discussion=False,
+                   histories=(), experience_mode='none'):
     """data: folder with business.sqlite, business_brief.md, data_dictionary.json.
 
     demo: private simulator kwargs. Exactly one input adapter is required.
@@ -48,6 +49,8 @@ def create_project(path, question, model, *, data=None, demo=None, limits=None, 
     if not question.strip() or not 1 <= max_stages <= 100 or wall_seconds <= 0:
         raise ValueError('Nonempty question and finite positive service bounds required.')
     validate_model(model, root)
+    from .history import validate_histories, receive_histories
+    history_descriptors = validate_histories(histories, experience_mode)
     cfg = {**DEFAULT_LIMITS, **(limits or {})}
     if any(type(cfg[k]) is not int or cfg[k] <= 0 for k in ('token_allowance', 'max_http_attempts', 'max_request_bytes')):
         raise ValueError('Finite positive execution capacity required.')
@@ -67,6 +70,7 @@ def create_project(path, question, model, *, data=None, demo=None, limits=None, 
     else:
         World(**demo)  # Validate before creating anything.
     root.mkdir(parents=True)
+    received_history = receive_histories(root, history_descriptors)
     if kind == 'sqlite':
         import shutil
         target = root/'inputs'; target.mkdir()
@@ -75,6 +79,8 @@ def create_project(path, question, model, *, data=None, demo=None, limits=None, 
         for name in ('business_brief.md', 'data_dictionary.json'):
             shutil.copyfile(source/name, target/name)
     settings = {'research_profile': 'paired_research_v1', 'verification_mode': 'independent',
+                'project_archives': received_history, 'experience_mode': experience_mode,
+                'discussion_policy': {'enabled':bool(discussion)},
                 'model_config': deepcopy(model), 'limits': cfg, 'prompt_runtime_sources': prompt_sources(),
                 'release_sources': source_identity(), 'workflow_policy': {'max_lineage_reviews': 4},
                 'research_policy': {'max_active_hypotheses':3,'hypothesis_requests':24,'hypothesis_test_runs':6,'closeout_requests':4},

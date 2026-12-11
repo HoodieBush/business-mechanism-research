@@ -61,8 +61,26 @@ class ReviewDrafts:
         # Match the actual dispatch policy too, including source_refs, issue
         # actions/artifacts and auditable researcher-response targets. This is
         # pure validation: no review is stored and no opinion is inferred.
+        reference_fields = [(f'/source_refs/{i}', ref) for i, ref in enumerate(value['source_refs'])]
+        reference_fields += [(f'/checks_performed/{i}/artifact_refs/{j}', ref)
+                             for i, check in enumerate(value['checks_performed'])
+                             for j, ref in enumerate(check['artifact_refs'])]
+        reference_fields += [(f'/issues/{i}/check_artifact_refs/{j}', ref)
+                             for i, issue in enumerate(value['issues'])
+                             for j, ref in enumerate(issue['check_artifact_refs'])]
+        invalid_references = False
+        for path, ref in reference_fields:
+            try:
+                self.ws.references([ref])
+            except (ValueError, KeyError, TypeError) as error:
+                invalid_references = True
+                errors.append({'path': path, 'input': ref, 'error_code': 'review_reference_contract',
+                               'message': str(error),
+                               'repair': 'Patch this exact field with a received reference; retain the scientific text and completed checks. Frozen analysis_spec_ref is legal provenance in source_refs, never an affected_ref.'})
         from experiments.insight_research.paired_v08.review_policy import validate_review
-        try: validate_review(value, self.ws.view.record, self.ws.references, self.ws.action)
+        try:
+            if not invalid_references:
+                validate_review(value, self.ws.view.record, self.ws.references, self.ws.action)
         except (ValueError,KeyError,TypeError) as error:
             errors.append({'path':'/source_refs_or_checks_or_issues','error_code':'review_reference_contract','message':str(error)})
         from .workflow import coverage_errors

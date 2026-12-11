@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "business-mechanism-research"
-version = "0.0.0"
+version = "0.2.0rc1"
 description = "Persistent researcher-critic agents for evidence-led business mechanism research"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
@@ -29,7 +29,7 @@ business-research = "business_mechanism.cli:entry"
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["business_mechanism"]
+include = ["business_mechanism", "business_mechanism.workbench"]
 
 [tool.setuptools.package-data]
 business_mechanism = ["_engine/**/*", "engine_manifest.json"]
