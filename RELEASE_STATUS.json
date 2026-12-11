@@ -1,6 +1,6 @@
 {
-  "version": "0.2.0rc1",
-  "status": "candidate",
+  "version": "0.2.0",
+  "status": "research_preview",
   "supported_platform": "macOS arm64 / Linux with bubblewrap / Python3.12",
   "interfaces": [
     "local CLI",
@@ -18,7 +18,7 @@
   "day_long_operation_verified": false,
   "credential_or_private_business_data_included": false,
   "provenance": "docs/SOURCE_PROVENANCE.md",
-  "verification": "verification/v0.2.0rc1.json",
+  "verification": "verification/v0.2.0.json",
   "external_provider_calls_in_engineering_tests": 0,
   "prompt_text_changed_by_export": false,
   "linux_execution_supported": true,
@@ -37,8 +37,8 @@
     "This candidate does not validate 24-hour continuous availability."
   ],
   "direct_peer_discussion": "opt-in; comparative benefit unverified",
-  "release_name": "v0.2.0rc1",
-  "release_tag": "v0.2.0rc1",
+  "release_name": "v0.2.0",
+  "release_tag": "v0.2.0",
   "engineering_checks": 17,
   "regression_tests": 126,
   "isolation_checks": {

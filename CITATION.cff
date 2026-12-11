@@ -4,7 +4,7 @@ type: software
 title: "Business Mechanism Research: Researcher-Critic Agents for Evidence-Led Business Research"
 authors:
   - name: "Business Mechanism Research contributors"
-version: 0.2.0rc1
+version: 0.2.0
 license: MIT
 repository-code: "https://github.com/HoodieBush/business-mechanism-research"
 url: "https://github.com/HoodieBush/business-mechanism-research"

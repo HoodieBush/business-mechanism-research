@@ -1,5 +1,5 @@
 {
-  "version": "0.2.0rc1",
+  "version": "0.2.0",
   "verified_on": "2026-12-11",
   "platform": "Linux / bubblewrap / Python 3.12",
   "package": "non-editable wheel built from the candidate sdist",

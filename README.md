@@ -1,10 +1,10 @@
-# Business Mechanism Research v0.2.0rc1
+# Business Mechanism Research v0.2.0
 
 Persistent researcher–critic agents for evidence-led business research. Supply a question, a SQLite database and field definitions. The researcher explores, proposes testable hypotheses, computes results and revises its judgments. An independent critic reads original records and checks evidence. Negative and unresolved findings are legitimate outputs.
 
-This release candidate provides a local CLI and synchronous Python API with actual LangGraph scheduling. Python3.12 is required. Linux uses bubblewrap; macOS uses sandbox-exec. Current local validation covers Linux; macOS evidence is recorded by the matching-commit CI. Scientific efficacy and uninterrupted 24-hour availability remain unverified. See [evaluation scope](docs/EVALUATION.md).
+This research software preview provides a local CLI and synchronous Python API with actual LangGraph scheduling. Python3.12 is required. Linux uses bubblewrap; macOS uses sandbox-exec. Current local validation covers Linux; macOS evidence is recorded by the matching-commit CI. Scientific efficacy and uninterrupted 24-hour availability remain unverified. See [evaluation scope](docs/EVALUATION.md).
 
-The [research and operating evidence workbench](docs/WORKBENCH.zh-CN.md) adds scoped research graphs, evidence requests, direct receipt checks and re-review after withdrawal. It includes a local, no-model example. See the [release notes](docs/releases/v0.2.0rc1.md).
+The [research and operating evidence workbench](docs/WORKBENCH.zh-CN.md) adds scoped research graphs, evidence requests, direct receipt checks and re-review after withdrawal. It includes a local, no-model example. See the [release notes](docs/releases/v0.2.0.md).
 
 ## Capabilities
 

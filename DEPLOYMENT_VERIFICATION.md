@@ -1,10 +1,10 @@
 # v0 deployment verification
 
-## 0.2.0rc1 installed candidate, 2026-12-11
+## 0.2.0 installed candidate, 2026-12-11
 
 Linux / Python 3.12 / bubblewrap passed 126 regressions, 14 isolation checks, 17 native checks, 21 business-workflow checks, 9 supervisor and 9 continuation checks. All 16 update checks passed. Copy migration preserved 34 scientific records and four previously eligible proofs from the published v0 fixture.
 
-The workbench was exercised through the installed CLI, including attaching an exact assessment from the SDK history archive. Private historical replay matched nine prior dispositions. A controlled withdrawal of margin evidence changed seven cases and the case history was retained. All verification used zero provider calls and no field execution. The macOS matching candidate remains pending CI. [Verification summary](verification/v0.2.0rc1.json).
+The workbench was exercised through the installed CLI, including attaching an exact assessment from the SDK history archive. Private historical replay matched nine prior dispositions. A controlled withdrawal of margin evidence changed seven cases and the case history was retained. All verification used zero provider calls and no field execution. The macOS matching candidate remains pending CI. [Verification summary](verification/v0.2.0.json).
 
 v0 is verified locally on Linux with bubblewrap and Python3.12. This receipt covers local Linux; use the matching-commit CI results for macOS. All engineering checks use local fixtures and zero external model calls.
 
