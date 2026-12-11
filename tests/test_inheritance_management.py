@@ -90,12 +90,14 @@ class InheritanceManagement(unittest.TestCase):
 
     def test_history_copy_migration_rebinds_owned_paths(self):
         output, descriptor, target = self.history(); new = self.receive(output)
-        copied = self.f.root/'migrated'
+        alias = self.f.root/'migration-alias'
+        alias.symlink_to(self.f.root, target_is_directory=True)
+        copied = alias/'migrated'
         migrate_project_copy(new,copied,baseline_package=Path(business_mechanism.__file__).parent,event_id='owned-history-copy')
         _,cfg,ws,_ = open_project(copied)
         try:
             path = Path(cfg['settings']['project_archives'][0]['path'])
-            self.assertTrue(path.is_relative_to(copied))
+            self.assertEqual(path, copied.resolve()/'history'/descriptor['stage_id'])
             self.assertEqual(inspect_history(path)['manifest_sha256'],descriptor['manifest_sha256'])
         finally:ws.close()
 
